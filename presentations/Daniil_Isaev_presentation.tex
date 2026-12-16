@@ -1,0 +1,220 @@
+% !TeX program = xelatex
+\documentclass{beamer}
+%Для защит онлайн лучше использовать разрешение 16x9
+%\documentclass[aspectratio=169]{beamer}
+
+\input{preamble.tex}
+\usepackage{booktabs}
+
+% То, что в квадратных скобках, отображается внизу по центру каждого слайда. 
+\title[Оптимизация GDelta в MarLine]{Оптимизация алгоритмов дельта-кодирования GDelta в системе MarLine}
+
+% То, что в квадратных скобках, отображается в левом нижнем углу. 
+\institute[СПбГУ]{}
+
+% То, что в квадратных скобках, отображается в левом нижнем углу.
+\author[Даниил Исаев]{Исаев Даниил Сергеевич, группа 25.Б72-мм}
+ 
+\begin{document}
+{
+\setbeamertemplate{footline}{}
+% Лого университета или организации, отображается в шапке титульного листа
+\begin{frame}
+  \includegraphics[width=1.4cm]{pictures/SPbGU_Logo.png}
+\vspace{-35pt}
+\hspace{-10pt}
+\begin{center}
+   \begin{tabular}{c}
+        \scriptsize{Санкт-Петербургский государственный университет} \\
+        \scriptsize{Кафедра системного программирования}
+    \end{tabular}
+\titlepage
+\end{center}
+
+\btVFill
+
+{\scriptsize
+  \textbf{Научный руководитель:} к.~ф.-м.~н. В.~И.~Гориховский, доцент кафедры системного программирования \\
+  \textbf{Консультант:} А.~С.~Дмитриевцев, младший инженер по разработке ПО ООО \enquote{КНС ГРУПП}
+ }
+\begin{center}
+  \vspace{5pt}
+  \scriptsize{Санкт-Петербург\\
+                 2026}
+  \end{center}
+
+\end{frame}
+}
+
+\begin{frame}
+  \frametitle{Постановка задачи}
+  MarLine устраняет точные копии чанков и хранит сходные чанки в виде дельт (SBC). Для дельта-кодирования используется GDelta.
+
+  \medskip
+  \textbf{Цель работы} --- сократить время построения скетчей, поиска базовых чанков и дельта-кодирования GDelta с оценкой влияния на коэффициент дедупликации.
+
+  \medskip
+  \begin{itemize}
+    \item Внедрить SpeedSketch в офлайн-дедупликацию MarLine для прямого поиска базового чанка и сокращения числа обращений к таблице отпечатков GDelta.
+    \item Интегрировать SpeedSketch в конвейер онлайн-дедупликации OnlineSBC.
+    \item Провести сравнительный анализ SpeedSketch и Odess по времени обработки и коэффициенту дедупликации.
+  \end{itemize}
+\end{frame}
+            
+%Идеально, если есть по одному слайду на каждую поставленную задачу            
+
+\begin{frame}
+  \frametitle{SpeedSketch}
+  \begin{columns}[c,onlytextwidth]
+    \begin{column}{.43\textwidth}
+      \begin{itemize}
+        \item Младшие 6 бит отпечатка Gear определяют класс и позицию в 64-битном скетче.
+        \item Бит класса устанавливается, если хотя бы один отпечаток класса удовлетворяет условию маски.
+        \item Скетч используется для поиска базового чанка и фильтрации обращений к таблице GDelta.
+      \end{itemize}
+    \end{column}
+    \begin{column}{.55\textwidth}
+      \centering
+      \includegraphics[width=\linewidth]{Принцип создания скетча.png}\par
+      \smallskip
+      {\scriptsize \href{https://doi.org/10.1145/3754598.3754628}{SpeedSketch, Yang и др., ICPP 2025}\par}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}
+  \frametitle{Поиск базового чанка и фильтрация GDelta}
+  \centering
+  \begin{tikzpicture}[
+    block/.style={draw=blue!55!black,fill=blue!5,rounded corners=2pt,
+      minimum height=8mm,align=center,font=\small,inner xsep=5pt},
+    link/.style={->,>=stealth,semithick,shorten >=1pt,shorten <=1pt},
+    answer/.style={font=\small,inner sep=2pt}
+  ]
+    \node[block,text width=2.6cm] (input) at (-3.65,2.4) {Скетч\\входного чанка};
+    \node[block,text width=2.7cm] (key) at (0,2.4) {Ключ поиска\\Младшие 32~бита};
+    \node[block,text width=3.1cm,fill=green!10] (base) at (3.65,2.4)
+      {Кандидат в базовые чанки\\Точное\\совпадение ключей};
+    \draw[link] (input) -- (key);
+    \draw[link] (key) -- (base);
+
+    \node[block] (bits) at (0,.67) {Совпадают ли биты класса слова в скетчах пары?};
+    \coordinate (bend) at (0,1.30);
+    \draw[link] (base.south) -- (base.south |- bend) -- (bend) -- (bits.north);
+    \node[block,text width=3.65cm] (search) at (-2.75,-.9)
+      {Поиск по отпечатку\\и сравнение байтов};
+    \node[block,minimum width=3.65cm,fill=green!10] (copy) at (-2.75,-2.62) {\texttt{COPY}};
+    \node[block,minimum width=3.65cm,fill=yellow!15] (scan) at (2.75,-2.62) {Продолжение сканирования};
+    \draw[semithick] (bits.south) -- (0,-.13);
+    \draw[link,shorten <=0pt] (0,-.13) -- node[answer,above] {Да} (-2.75,-.13) -- (search.north);
+    \draw[link,shorten <=0pt] (0,-.13) -- node[answer,above] {Нет} (2.75,-.13) -- (scan.north);
+    \draw[link] (search.south) -- node[answer,left] {Совпадение} (copy.north);
+    \draw[link] (search.east) -- (0,-.9) -- node[answer,right,align=left] {Нет\\совпадения} (0,-2.62) -- (scan.west);
+  \end{tikzpicture}\par
+  \smallskip
+  {\footnotesize Байты, не вошедшие в \texttt{COPY}, сохраняются инструкциями \texttt{INSERT}.\par}
+\end{frame}
+
+\begin{frame}
+  \frametitle{Формирование дельты}
+  \centering
+  \includegraphics[width=\linewidth,height=.66\textheight,keepaspectratio]{Полный конвейер.png}\par
+  {\footnotesize Дельта состоит из ссылок на базовый чанк и вставок исходных байтов.\par}
+  {\scriptsize \href{https://doi.org/10.1145/3754598.3754628}{SpeedSketch, Yang и др., ICPP 2025}}
+\end{frame}
+
+\begin{frame}
+  \frametitle{Архитектура решения}
+  \centering
+  \begin{tikzpicture}[
+    block/.style={draw=blue!55!black,fill=blue!5,rounded corners=2pt,
+      text width=3.12cm,minimum height=11mm,align=center,
+      inner xsep=4pt,font=\small},
+    phase/.style={font=\small\bfseries,anchor=west,inner sep=0pt},
+    link/.style={->,>=stealth,semithick,shorten >=1pt,shorten <=1pt}
+  ]
+    \node[phase] at (-5.35,2.70) {Офлайн-дедупликация};
+    \node[block] (batchwrite) at (-3.7,1.66)
+      {Данные $\to$ FastCDC\\Запись уникальных\\чанков};
+    \node[block,fill=yellow!18] (batchscrub) at (0,1.66)
+      {\textbf{После записи}\\\texttt{scrub}: группировка\\по ключу SpeedSketch};
+    \node[block] (batchstore) at (3.7,1.66)
+      {Кодирование GDelta\\Полные чанки\\и дельты};
+    \draw[link] (batchwrite) -- (batchscrub);
+    \draw[link] (batchscrub) -- (batchstore);
+
+    \draw[gray!45] (-5.35,.67) -- (5.35,.67);
+
+    \node[phase] at (-5.35,.36) {Онлайн-запись (OnlineSBC)};
+    \node[block] (onlinecdc) at (-3.7,-.60)
+      {Данные $\to$ FastCDC\\Проверка точного\\дубликата};
+    \node[block,fill=green!12] (onlinelookup) at (0,-.60)
+      {\textbf{При записи чанка}\\Поиск базы по\\ключу SpeedSketch};
+    \node[block] (onlinestore) at (3.7,-.60)
+      {GDelta при наличии\\базового чанка\\Дельта или\\полный чанк};
+    \draw[link] (onlinecdc) -- (onlinelookup);
+    \draw[link] (onlinelookup) -- (onlinestore);
+    \draw[link] (onlinestore.south) -- (3.7,-1.80)
+      -- node[below,font=\scriptsize] {Индекс сохранённых полных чанков}
+      (0,-1.80) -- (onlinelookup.south);
+  \end{tikzpicture}
+\end{frame}
+
+\begin{frame}[t]
+  \frametitle{Постановка эксперимента}
+  \textbf{Исследовательский вопрос.} Как применение SpeedSketch влияет на время офлайн-дедупликации, время онлайн-записи и коэффициент дедупликации (SBC) по сравнению с базовыми реализациями?
+
+  \begin{itemize}
+    \item Основные замеры выполнены на исходном коде Linux 3.4.5, 3.6.6 и 3.10.8. Для проверки использованы версии 3.4.10, 3.6.10 и 3.10.12.
+    \item Базовые реализации для сравнения --- версия MarLine с офлайн-дедупликацией до внедрения SpeedSketch и PalantirOnline.
+    \item Использованы профили FastCDC 4/8/32, 8/16/64 и 16/32/128~КиБ. Zstd отключён.
+    \item Стенд --- Linux (Ubuntu 26.04.1 LTS), Intel Core~5 220H, 32~ГиБ оперативной памяти. Замеры выполнены на одном логическом процессоре при питании от сети.
+    \item Сравнивались время \texttt{scrub}, суммарное время онлайн-записи и коэффициент дедупликации SBC.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}
+  \frametitle{Результаты экспериментального исследования}
+  \centering
+  {\footnotesize В скобках указано изменение относительно базовой версии.\par}
+  \smallskip
+
+  \renewcommand{\arraystretch}{1.25}
+  \resizebox{\linewidth}{!}{%
+\begin{tabular}{@{}llcccc@{}}
+\toprule
+FastCDC, КиБ & Маски
+  & \shortstack{Время, с\\База}
+  & \shortstack{Время, с\\SpeedSketch}
+  & \shortstack{Коэффициент\\дедупликации (SBC)\\База}
+  & \shortstack{Коэффициент\\дедупликации (SBC)\\SpeedSketch} \\
+\midrule
+\multicolumn{6}{@{}l}{\textbf{Офлайн-дедупликация, без Zstd}} \\
+4/8/32 & \texttt{7/7/12345} & 68,648 & 22,190 (-67,7\,\%) & 2,1378 & 1,8007 (-15,8\,\%) \\
+8/16/64 & \texttt{9/8/12345} & 26,777 & 20,517 (-23,4\,\%) & 2,0862 & 1,7436 (-16,4\,\%) \\
+16/32/128 & \texttt{10/10/12345} & 19,156 & 20,859 (+8,9\,\%) & 1,9967 & 1,6496 (-17,4\,\%) \\
+\midrule
+\multicolumn{6}{@{}l}{\textbf{Онлайн-запись, без Zstd}} \\
+4/8/32 & \texttt{7/7/12345} & 9,028 & 7,677 (-15,0\,\%) & 1,8637 & 1,8008 (-3,4\,\%) \\
+8/16/64 & \texttt{9/8/12345} & 9,063 & 9,913 (+9,4\,\%) & 1,7691 & 1,7442 (-1,4\,\%) \\
+16/32/128 & \texttt{10/10/12345} & 9,528 & 11,367 (+19,3\,\%) & 1,6565 & 1,6483 (-0,5\,\%) \\
+\bottomrule
+\end{tabular}%
+  }
+
+  \medskip
+  {\footnotesize \textbf{Коэффициент дедупликации (SBC)} --- отношение объёма входных данных к суммарному объёму сохранённых полных чанков и дельт.\par}
+\end{frame}
+
+
+\begin{frame}
+  \frametitle{Результаты}
+  \begin{itemize}
+    \item SpeedSketch интегрирован в офлайн-дедупликацию MarLine и в OnlineSBC. Размеры чанков FastCDC и параметры масок задаются через интерфейс командной строки.
+    \item На профиле 4/8/32~КиБ время офлайн-дедупликации сократилось на 67,7\,\%, онлайн-записи --- на 15,0\,\%. На профиле 8/16/64~КиБ время офлайн-дедупликации сократилось на 23,4\,\%.
+    \item SBC во всех сравнениях был ниже базового. На проверочном наборе сохранилось направление изменений времени и SBC. Подтверждено побайтовое совпадение восстановленных данных с исходными.
+    \item Интеграция SpeedSketch создаёт основу для реализации новых алгоритмов дельта-кодирования.
+  \end{itemize}
+\end{frame}
+
+\end{document}
